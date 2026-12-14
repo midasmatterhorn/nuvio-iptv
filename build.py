@@ -32,7 +32,9 @@ def write(path,obj):
  p.write_text(json.dumps(obj,ensure_ascii=False,separators=(',',':')))
 
 def main():
- cfg=json.load(open('config.json'))
+ cfg=json.loads(Path('config.json').read_text())
+ if cfg['excludeAdult'] is not True or not cfg['deduplicate'] or cfg['health']!='passive' or cfg['sort'] not in ['name','reverse']:raise ValueError('Unsupported policy')
+ if not 0<=cfg['pageSize']<=1000:raise ValueError('Invalid page size')
  countries={x['code']:x['name'] for x in dataset('countries','name code') if re.fullmatch('[A-Z]{2}',x['code'])}
  countries['TR']='Türkiye'
  cats={x['id']:x['name'] for x in dataset('categories','id name')}
@@ -43,6 +45,7 @@ def main():
   u=s['url']
   if not s['channel'] or not safe(u) or not urlsplit(u).path.lower().endswith(('.m3u8','.mpd','.ts','.mp4')):continue
   if re.search('drm|paid|subscription|login|adult|xxx',' '.join(s['labels'] or [])+' '+str(s.get('title')),re.I):continue
+  if not s['channel'] or re.search(r'(?i)github_pat_|ghp_|bearer |/users/|api_key=|token=',u):continue
   if s['referrer'] and not safe(s['referrer']):continue
   if s['user_agent'] and not re.fullmatch('[ -~]{1,250}',s['user_agent']):continue
   sources[s['channel']][u]=s
@@ -83,6 +86,7 @@ def main():
   label=countries.get(cc,cats.get(cc,'International'));cid='live-'+cc.lower()
   art='https://flagcdn.com/w640/'+('gb' if cc=='UK' else cc.lower())+'.png' if cc in countries else 'https://flagcdn.com/w640/un.png'
   rows=sorted(data[cc],key=lambda m:(m['name'].casefold(),m['id']))
+  if cfg['sort']=='reverse':rows.reverse()
   path='catalog/channel/'+cid;write(path,{'metas':rows})
   step=cfg['pageSize']
   if step:
@@ -94,9 +98,9 @@ def main():
  write('collection',dict(id='collection-iptvorg-live',title='Live TV',viewMode='TABBED_GRID',showAllTab=False,folders=folders,focusGlowEnabled=True,pinToTop=False))
  write('manifest',dict(id=ID,version='1.1.0',name='Live TV · IPTV-org',description='Public live channels by country',types=['channel'],resources=['catalog','meta','stream'],idPrefixes=['iptvorg'],catalogs=catalogs))
  stats=dict(updated=datetime.datetime.now(datetime.timezone.utc).isoformat(),channels=len(entries),streams=count,countries=sum(c in countries for c in data),catalogs=summary)
- if os.getenv('GITHUB_ACTIONS') and not cfg['pilot']:
+ if os.getenv('GITHUB_ACTIONS'):
   old=fetch(BASE+'stats.json')
-  if any(stats[k]<old[k]*.8 for k in ['channels','streams','countries']):raise ValueError('Large inventory reduction')
+  if not cfg.get('allowReduction',False) and any(stats[k]<old[k]*.8 for k in ['channels','streams','countries']):raise ValueError('Large inventory reduction')
  write('options',dict(countries=countries,categories=cats));write('stats',stats);write('config',cfg)
  if Path('index.html').exists():shutil.copy('index.html',OUT)
  for p in OUT.rglob('*.json'):
