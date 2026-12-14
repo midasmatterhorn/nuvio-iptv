@@ -12,6 +12,13 @@ def validate():
   rows=load('catalog/channel/'+cat['id']+'.json')['metas']
   assert rows and len(set(r['id'] for r in rows))==len(rows)
   assert rows==sorted(rows,key=lambda x:(x['name'].casefold(),x['id']),reverse=load('config.json')['sort']=='reverse')
+  for titles in load('languages.json')[cat['id']].values():
+   covered=set()
+   for title in titles:
+    batch=load('catalog/channel/'+cat['id']+'/genre='+title+'.json')['metas']
+    assert batch and title in cat['extra'][0]['options']
+    covered.update(x['id'] for x in batch)
+   assert covered=={x['id'] for x in rows}
   for r in rows:
    k=r['id']
    if k in ids:continue

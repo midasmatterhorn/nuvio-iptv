@@ -34,3 +34,11 @@ class Fixture(unittest.TestCase):
     put('channels',[{}])
     with self.assertRaises(ValueError):build.main()
    finally:os.chdir(cwd)
+
+class Languages(unittest.TestCase):
+ def test_bbc(self):
+  rows=[{'id':'bbc'},{'id':'news'},{'id':'both'},{'id':'unknown'}]
+  tabs=build.language_groups(rows,{'bbc':{'ara'},'news':{'eng'},'both':{'ara','eng'},'unknown':set()},['eng'])
+  self.assertEqual(list(tabs),['eng','ara','und'])
+  self.assertEqual(tabs['eng'],rows[1:3])
+  self.assertEqual(tabs['ara'],[rows[0],rows[2]])

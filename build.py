@@ -31,11 +31,31 @@ def write(path,obj):
  p=OUT/(path+'.json');p.parent.mkdir(parents=True,exist_ok=True)
  p.write_text(json.dumps(obj,ensure_ascii=False,separators=(',',':')))
 
+def language_groups(rows,languages,preferred):
+ groups=defaultdict(list)
+ for row in rows:
+  for code in languages[row['id']] or {'und'}:
+   groups[code].append(row)
+ return dict(sorted(groups.items(),key=lambda kv:(kv[0]=='und',kv[0] not in preferred,-len(kv[1]),kv[0])))
+
+def language_names(codes):
+ import subprocess
+ script="""const codes=JSON.parse(process.argv[1])
+ const names={}
+ for(const locale of ['en','tr']){
+  const dn=new Intl.DisplayNames([locale],{type:'language'})
+  names[locale]=Object.fromEntries(codes.map(c=>[c,c==='und'?(locale==='tr'?'Belirsiz':'Unknown'):dn.of(c)]))
+ }
+ console.log(JSON.stringify(names))"""
+ return json.loads(subprocess.check_output(['node','-e',script,json.dumps(sorted(codes))]))
+
 def main():
  cfg=json.loads(Path('config.json').read_text())
  if cfg['excludeAdult'] is not True or not cfg['deduplicate'] or cfg['health']!='passive' or cfg['sort'] not in ['name','reverse']:raise ValueError('Unsupported policy')
  if not 0<=cfg['pageSize']<=1000:raise ValueError('Invalid page size')
- countries={x['code']:x['name'] for x in dataset('countries','name code') if re.fullmatch('[A-Z]{2}',x['code'])}
+ regions=dataset('countries','name code')
+ preferred={x['code']:x.get('languages',[]) for x in regions}
+ countries={x['code']:x['name'] for x in regions if re.fullmatch('[A-Z]{2}',x['code'])}
  countries['TR']='Türkiye'
  cats={x['id']:x['name'] for x in dataset('categories','id name')}
  logos={x['channel']:x['url'] for x in dataset('logos','channel in_use url') if x['in_use'] and safe(x['url'])}
@@ -49,7 +69,7 @@ def main():
   if s['referrer'] and not safe(s['referrer']):continue
   if s['user_agent'] and not re.fullmatch('[ -~]{1,250}',s['user_agent']):continue
   sources[s['channel']][u]=s
- data=defaultdict(list);entries={};count=0
+ languages={};data=defaultdict(list);entries={};count=0
  for x in dataset('channels','id name country is_nsfw categories closed'):
   k=x['id'];cc=x['country'];tags=x['categories'] or []
   if not k or not x['name'] or cc not in countries or not sources[k] or x['closed'] or k in cfg['excludeChannels']:continue
@@ -73,6 +93,7 @@ def main():
   artfile='artwork/'+ident+'.webp'
   if Path(artfile).exists():meta['poster']=BASE+artfile
   meta['logo']=logos.get(k,meta['poster'])
+  languages[ident]={v for v in langs if re.fullmatch('[a-z]{3}',v)}
   entries[ident]=(meta,streams);count+=len(streams);data[cc].append(meta)
   if any(a.startswith('r/') for a in areas) or len({a for a in areas if a.startswith('c/')})>1:data['INT'].append(meta)
   for t in set(tags)&set(cfg['optional']):data[t].append(meta)
@@ -81,6 +102,8 @@ def main():
  shutil.copytree('artwork',OUT/'artwork')
  for ident,(meta,streams) in entries.items():
   write('meta/channel/'+ident,{'meta':meta});write('stream/channel/'+ident,{'streams':streams})
+ names=language_names({'und'}.union(*languages.values()))
+ tabmap={}
  priority=cfg['priority'];catalogs=[];folders=[];summary=[]
  for cc in sorted(data,key=lambda c:(c=='INT',priority.index(c) if c in priority else len(priority),countries.get(c,c).casefold())):
   label=countries.get(cc,cats.get(cc,'International'));cid='live-'+cc.lower()
@@ -92,11 +115,29 @@ def main():
   if step:
    for skip in range(step,len(rows)+step,step):write(path+'/skip='+str(skip),{'metas':rows[skip:skip+step]})
   catalogs.append(dict(id=cid,type='channel',name=label,showInHome=False,extra=[dict(name='genre',isRequired=True,options=['Live'])]))
+  groups=language_groups(rows,languages,preferred.get(cc,[]))
+  tabmap[cid]={}
+  aliases={}
+  for locale,labels in names.items():
+   ordered=[]
+   for code,batch in groups.items():
+    title=re.sub(r'[^\w -]','',labels[code]).strip() or code
+    if title in aliases and aliases[title]!=batch:title+='-'+code
+    aliases[title]=batch
+    ordered.append(title)
+   tabmap[cid][locale]=ordered
+  for title,batch in aliases.items():
+   write(path+'/genre='+title,{'metas':batch})
+  catalogs[-1]['extra'][0]['options'].extend(aliases)
   write(path+'/genre=Live',{'metas':rows})
   folders.append(dict(id='folder-'+cid,title=label,coverImageUrl=art,heroBackdropUrl=art,hideTitle=False,tileShape='LANDSCAPE',focusGifEnabled=False,catalogSources=[],sources=[dict(provider='addon',addonId=ID,catalogId=cid,type='channel',genre=None,title=label)]))
   summary.append(dict(code=cc,name=label,count=len(rows)))
- write('collection',dict(id='collection-iptvorg-live',title='Live TV',viewMode='TABBED_GRID',showAllTab=False,folders=folders,focusGlowEnabled=True,pinToTop=False))
- write('manifest',dict(id=ID,version='1.1.0',name='Live TV · IPTV-org',description='Public live channels by country',types=['channel'],resources=['catalog','meta','stream'],idPrefixes=['iptvorg'],catalogs=catalogs))
+  if len(groups)>1:
+   src=folders[-1]['sources'][0]
+   folders[-1]['sources']=[dict(src,genre=g,title=g) for g in tabmap[cid]['en']]
+ write('languages',tabmap)
+ write('collection',dict(id='collection-iptvorg-live',title='Live TV',viewMode='TABBED_GRID',showAllTab=True,folders=folders,focusGlowEnabled=True,pinToTop=False))
+ write('manifest',dict(id=ID,version='1.2.0',name='Live TV · IPTV-org',description='Public live channels by country',types=['channel'],resources=['catalog','meta','stream'],idPrefixes=['iptvorg'],catalogs=catalogs))
  stats=dict(updated=datetime.datetime.now(datetime.timezone.utc).isoformat(),channels=len(entries),streams=count,countries=sum(c in countries for c in data),catalogs=summary)
  if os.getenv('GITHUB_ACTIONS'):
   old=fetch(BASE+'stats.json')
