@@ -124,7 +124,7 @@ def main():
     title=re.sub(r'[^\w -]','',labels[code]).strip() or code
     if title in aliases and aliases[title]!=batch:title+='-'+code
     aliases[title]=batch
-    ordered.append(title)
+    if title not in ordered:ordered.append(title)
    tabmap[cid][locale]=ordered
   for title,batch in aliases.items():
    write(path+'/genre='+title,{'metas':batch})
