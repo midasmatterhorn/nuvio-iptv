@@ -1,0 +1,28 @@
+<!doctype html><html lang=en><meta charset=utf-8><meta name=viewport content="width=device-width, initial-scale=1"><title>Live TV · Channel guide</title>
+<style>body{background:#101418;color:#f6f6f6;font:16px system-ui;max-width:980px;margin:6vh auto;padding:0 20px}h1{font-size:46px;margin:0}p,small{color:#b8c6ce}a{color:#6ceac0}button,input{accent-color:#60e6bd;border:0;border-radius:8px;padding:10px;background:#233039;color:white;font:inherit;margin:4px}button{cursor:pointer}#list,#cats{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:4px}label{padding:8px;background:#192128;border-radius:7px}img{width:24px;vertical-align:middle;margin:0 7px}#list{max-height:50vh;overflow:auto}#save{background:#6ceac0;color:#102324}code{overflow-wrap:anywhere}</style>
+<h1>Live TV</h1><p id=statusLine>Loading channel guide…</p>
+<code id=url></code> <button id=copyLink>Copy manifest URL</button>
+<h2>Countries</h2><input id=filter placeholder="Find a country"><button id=all>Select all</button><button id=none>Deselect all</button><div id=list></div>
+<h2>Optional collections</h2><div id=cats></div>
+<p>Priority country codes <input id=priority></p><p>Exclude IPTV-org channel IDs <input id=deny placeholder="Comma separated"></p>
+<p>Adult channels are always excluded. Export your settings and replace config.json in the repository to rebuild. The collection download reflects the last deployment.</p>
+<button id=save>Export config.json</button> <a href=collection.json download>Download Nuvio collection</a> · <a href="https://github.com/midasmatterhorn/nuvio-iptv">Repository</a>
+<script type=module>
+const [stats,cfg,opts]=await Promise.all(['stats','config','options'].map(k=>fetch(k+'.json').then(r=>r.json())))
+statusLine.textContent=stats.countries+' countries · '+stats.channels+' channels · '+stats.streams+' sources · Updated '+new Date(stats.updated).toLocaleString()
+url.textContent=new URL('manifest.json',location.href)
+copyLink.onclick=async()=>{await navigator.clipboard.writeText(url.textContent);copyLink.textContent='Copied'}
+function add(box,key,name,on,flag){
+ const l=document.createElement('label'),b=document.createElement('input');b.type='checkbox';b.checked=on;b.value=key;l.append(b)
+ if(flag){const im=new Image();im.loading='lazy';im.src='https://flagcdn.com/w40/'+(key=='UK'?'gb':key.toLowerCase())+'.png';l.append(im)}
+ l.append(name);box.append(l)
+}
+for(const [k,n] of Object.entries(opts.countries)){const count=stats.catalogs.find(x=>x.code==k)?.count||0;add(list,k,n+' · '+count,(!cfg.countries.length||cfg.countries.includes(k))&&!cfg.exclude.includes(k),true)}
+for(const [k,n] of Object.entries(opts.categories))if(k!='xxx')add(cats,k,n,cfg.optional.includes(k))
+filter.oninput=()=>{for(const l of list.children)l.hidden=!l.textContent.toLowerCase().includes(filter.value.toLowerCase())}
+for(const btn of [all,none])btn.onclick=()=>list.querySelectorAll('input').forEach(x=>x.checked=btn===all)
+priority.value=cfg.priority.join(', ');deny.value=cfg.excludeChannels.join(', ')
+const selected=e=>Array.from(e.querySelectorAll(':checked'),x=>x.value),split=e=>e.value.split(',').map(x=>x.trim()).filter(Boolean)
+save.onclick=()=>{let countries=selected(list);if(!countries.length)return alert('Choose at least one country')
+const a=document.createElement('a');a.href=URL.createObjectURL(new Blob([JSON.stringify({...cfg,countries:countries.length==list.children.length?[]:countries,exclude:[],priority:split(priority),optional:selected(cats),excludeChannels:split(deny)},null,2)]));a.download='config.json';a.click()}
+</script></html>
